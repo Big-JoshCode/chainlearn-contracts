@@ -65,7 +65,7 @@ pub fn mint_credential(
     // Zero address gate: reject minting to zero address
     let zero_address = chainlearn_shared::zero_address(env);
     if to == &zero_address {
-        return Err(ContractError::NotAuthorized);
+        return Err(ContractError::InvalidAddress);
     }
 
     // Metadata URI gate: must be non-empty, >= 8 chars, with a valid scheme
