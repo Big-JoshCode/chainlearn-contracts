@@ -51,6 +51,30 @@ pub enum ContractError {
     InvalidMetadataUri = 7,
     /// Renewal expiry ledger height must be 0 or in the future (#712).
     InvalidExpiry = 8,
+    /// Pause requested while the contract is already paused (#726, #743).
+    AlreadyPaused = 9,
+    /// Unpause requested while the contract is not paused (#726, #743).
+    NotPaused = 10,
+    /// Address is not valid for this operation, such as the zero address (#743).
+    InvalidAddress = 11,
+    /// Accept or cancel requested with no pending admin transfer (#743).
+    NoPendingAdminTransfer = 12,
+    /// The admin transfer delay has not yet elapsed (#743).
+    AdminDelayNotElapsed = 13,
+    /// Admin transfer delay is below the enforced minimum (#743).
+    AdminDelayTooShort = 14,
+    /// The credential has been revoked (#743).
+    CredentialRevoked = 15,
+    /// The course does not exist in the progress tracker (#743).
+    CourseNotFound = 16,
+    /// The learner has not met the course requirements (#743).
+    LearnerNotEligible = 17,
+    /// The certificate URI could not be formatted (#743).
+    CertificateUriFormat = 18,
+    /// The credential is already revoked (#743).
+    AlreadyRevoked = 19,
+    /// The contract has not been initialized (#743).
+    NotInitialized = 20,
 }
 
 /// NFT credential contract for ChainLearn course certificates.
@@ -537,7 +561,7 @@ impl CredentialNft {
             return Err(ContractError::NotAuthorized);
         }
         if Self::is_paused(&env) {
-            return Err(ContractError::AlreadyInitialized); // already paused
+            return Err(ContractError::AlreadyPaused); // already paused
         }
         metadata::write_entry(&env, &CredentialDataKey::Paused, &true);
         events::paused(&env, &caller, env.ledger().timestamp());
@@ -551,7 +575,7 @@ impl CredentialNft {
             return Err(ContractError::NotAuthorized);
         }
         if !Self::is_paused(&env) {
-            return Err(ContractError::AlreadyInitialized); // not paused
+            return Err(ContractError::NotPaused); // not paused
         }
         metadata::write_entry(&env, &CredentialDataKey::Paused, &false);
         events::unpaused(&env, &caller, env.ledger().timestamp());
@@ -608,7 +632,7 @@ impl CredentialNft {
 
         let zero_address = chainlearn_shared::zero_address(&env);
         if new_admin == zero_address {
-            return Err(ContractError::NotAuthorized); // cannot transfer admin to zero address
+            return Err(ContractError::InvalidAddress); // cannot transfer admin to zero address
         }
 
         let initiated_at = env.ledger().timestamp();
@@ -646,13 +670,13 @@ impl CredentialNft {
             .storage()
             .persistent()
             .get(&CredentialDataKey::PendingAdmin)
-            .ok_or(ContractError::NotFound)?; // no pending admin transfer
+            .ok_or(ContractError::NoPendingAdminTransfer)?; // no pending admin transfer
         pending.new_admin.require_auth();
 
         let delay = Self::admin_transfer_delay(env.clone());
         let ready_at = pending.initiated_at.saturating_add(delay);
         if env.ledger().timestamp() < ready_at {
-            return Err(ContractError::AlreadyInitialized); // admin transfer delay has not elapsed
+            return Err(ContractError::AdminDelayNotElapsed); // admin transfer delay has not elapsed
         }
 
         let previous_admin: Address = env
@@ -688,7 +712,7 @@ impl CredentialNft {
             .storage()
             .persistent()
             .get(&CredentialDataKey::PendingAdmin)
-            .ok_or(ContractError::NotFound)?; // no pending admin transfer
+            .ok_or(ContractError::NoPendingAdminTransfer)?; // no pending admin transfer
         remove_entry(&env, &CredentialDataKey::PendingAdmin);
 
         events::admin_transfer_cancelled(&env, &admin, &pending.new_admin);
@@ -736,7 +760,7 @@ impl CredentialNft {
         admin.require_auth();
 
         if delay_seconds < metadata::MIN_ADMIN_TRANSFER_DELAY_SECONDS {
-            return Err(ContractError::AlreadyInitialized); // below minimum delay
+            return Err(ContractError::AdminDelayTooShort); // below minimum delay
         }
 
         write_entry(&env, &CredentialDataKey::AdminTransferDelay, &delay_seconds);
@@ -807,7 +831,7 @@ impl CredentialNft {
                 .get::<_, CredentialInfo>(&cred_key)
             {
                 if info.revoked {
-                    return Err(ContractError::NotFound);
+                    return Err(ContractError::CredentialRevoked);
                 }
             }
         } else {
@@ -818,10 +842,10 @@ impl CredentialNft {
                 .expect("not initialized");
             // Direct cross-contract calls, tracker address resolved once (#217, #133).
             if !xcall::course_exists(&env, &progress_tracker, &course_id) {
-                return Err(ContractError::NotFound); // course does not exist
+                return Err(ContractError::CourseNotFound); // course does not exist
             }
             if !xcall::is_eligible_for_credential(&env, &progress_tracker, &learner, &course_id) {
-                return Err(ContractError::NotFound); // learner has not completed the course requirements
+                return Err(ContractError::LearnerNotEligible); // learner has not completed the course requirements
             }
         }
 
@@ -840,7 +864,7 @@ impl CredentialNft {
         }
         let uri_str = match core::str::from_utf8(&uri_buf) {
             Ok(s) => s,
-            Err(_) => return Err(ContractError::NotFound), // failed to format certificate uri
+            Err(_) => return Err(ContractError::CertificateUriFormat), // failed to format certificate uri
         };
         let cert_uri = Symbol::new(&env, uri_str);
         metadata::write_entry(&env, &cert_key, &cert_uri);
@@ -1006,7 +1030,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("expected typed error");
-        assert_eq!(err, ContractError::AlreadyInitialized);
+        assert_eq!(err, ContractError::AlreadyPaused);
     }
 
     #[test]
@@ -1023,7 +1047,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("expected typed error");
-        assert_eq!(err, ContractError::AlreadyInitialized);
+        assert_eq!(err, ContractError::NotPaused);
     }
 
     // ── Issue #423: delayed two-step admin transfer ──────────────────────
@@ -1075,7 +1099,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("typed error");
-        assert_eq!(err, ContractError::AlreadyInitialized);
+        assert_eq!(err, ContractError::AdminDelayNotElapsed);
     }
 
     #[test]
@@ -1109,7 +1133,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("typed error");
-        assert_eq!(err, ContractError::NotFound);
+        assert_eq!(err, ContractError::NoPendingAdminTransfer);
     }
 
     #[test]
@@ -1123,7 +1147,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("typed error");
-        assert_eq!(err, ContractError::AlreadyInitialized);
+        assert_eq!(err, ContractError::AdminDelayTooShort);
     }
 
     #[test]
@@ -1137,7 +1161,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("typed error");
-        assert_eq!(err, ContractError::AlreadyInitialized);
+        assert_eq!(err, ContractError::AdminDelayTooShort);
     }
 
     #[test]
@@ -1166,7 +1190,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("typed error");
-        assert_eq!(err, ContractError::AlreadyInitialized);
+        assert_eq!(err, ContractError::AdminDelayNotElapsed);
     }
 
     #[test]
@@ -1244,7 +1268,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("typed error");
-        assert_eq!(err, ContractError::NotAuthorized);
+        assert_eq!(err, ContractError::InvalidAddress);
     }
 
     #[test]
@@ -1500,7 +1524,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("typed error");
-        assert_eq!(err, ContractError::AlreadyInitialized);
+        assert_eq!(err, ContractError::AdminDelayTooShort);
         assert_eq!(client.admin_transfer_delay(), 172_800);
 
         client.set_admin_transfer_delay(&3_600);
@@ -2180,7 +2204,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("expected typed error");
-        assert_eq!(err, ContractError::NotFound);
+        assert_eq!(err, ContractError::CourseNotFound);
     }
 
     #[test]
@@ -2205,7 +2229,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("typed error");
-        assert_eq!(err, ContractError::NotFound);
+        assert_eq!(err, ContractError::LearnerNotEligible);
     }
 
     #[test]
@@ -2227,7 +2251,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("typed error");
-        assert_eq!(err, ContractError::NotFound);
+        assert_eq!(err, ContractError::LearnerNotEligible);
     }
 
     #[test]
@@ -2249,7 +2273,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("typed error");
-        assert_eq!(err, ContractError::NotFound);
+        assert_eq!(err, ContractError::LearnerNotEligible);
     }
 
     #[test]
