@@ -176,7 +176,7 @@ fn revoke_and_prune(env: &Env, credential_id: u64) -> Result<(Address, Credentia
         .ok_or(ContractError::NotFound)?;
 
     if info.revoked {
-        return Err(ContractError::AlreadyInitialized); // already revoked
+        return Err(ContractError::AlreadyRevoked); // already revoked
     }
 
     info.revoked = true;
@@ -298,7 +298,7 @@ pub fn renew_credential(env: &Env, credential_id: u64, new_expiry: u32) -> Resul
         .ok_or(ContractError::NotFound)?;
 
     if info.revoked {
-        return Err(ContractError::AlreadyInitialized); // cannot renew revoked credential
+        return Err(ContractError::CredentialRevoked); // cannot renew revoked credential
     }
     if new_expiry != 0 && new_expiry <= env.ledger().sequence() {
         return Err(ContractError::InvalidExpiry);
