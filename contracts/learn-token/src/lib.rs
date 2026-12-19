@@ -45,6 +45,48 @@ pub enum ContractError {
     NotAuthorized = 13,
     InvalidMaxSupply = 14,
     ArithmeticOverflow = 15,
+    /// Pause requested while the contract is already paused (#726).
+    AlreadyPaused = 16,
+    /// Unpause requested while the contract is not paused (#726).
+    NotPaused = 17,
+    /// Restriction accept or cancel with no pending transfer restriction (#726).
+    NoPendingRestriction = 18,
+    /// Pending transfer restriction delay has not yet elapsed (#726).
+    RestrictionDelayNotElapsed = 19,
+    /// Address is not on the transfer whitelist (#726).
+    NotWhitelisted = 20,
+    /// Only the whitelist-only restriction can be proposed (#726).
+    UnsupportedRestriction = 21,
+    /// Allowance expiration ledger is not in the future (#726).
+    AllowanceExpired = 22,
+    /// Permit signature expiration is not in the future (#726).
+    PermitExpired = 23,
+    /// Permit nonce does not match the owner's current nonce (#726).
+    InvalidNonce = 24,
+    /// Proposal must have at least two choices (#726).
+    InvalidChoiceCount = 25,
+    /// Proposal end time must be after its start time (#726).
+    InvalidTimeRange = 26,
+    /// Proposal snapshot ledger must be an earlier ledger (#726).
+    InvalidSnapshot = 27,
+    /// No governance proposal exists with the given ID (#726).
+    ProposalNotFound = 28,
+    /// Voting has not started yet (#726).
+    VotingNotStarted = 29,
+    /// Voting has already ended (#726).
+    VotingEnded = 30,
+    /// Vote choice index is outside the proposal's choices (#726).
+    InvalidChoice = 31,
+    /// Voter has already voted on this proposal (#726).
+    AlreadyVoted = 32,
+    /// Voter has no voting power at the proposal snapshot (#726).
+    NoVotingPower = 33,
+    /// Proposal has already been executed (#726).
+    ProposalAlreadyExecuted = 34,
+    /// Voting period has not ended yet (#726).
+    VotingNotEnded = 35,
+    /// No votes were cast, so no winner can be recorded (#726).
+    NoVotes = 36,
 }
 
 /// Result of previewing a `claim_reward` call without executing it (#199, #214).
@@ -288,7 +330,7 @@ impl LearnToken {
         let admin = storage::get_admin(&env);
         admin.require_auth();
         if restriction != storage::TransferRestriction::WhitelistOnly {
-            return Err(ContractError::NotAuthorized); // only whitelist restriction requires a proposal
+            return Err(ContractError::UnsupportedRestriction); // only whitelist restriction requires a proposal
         }
         Self::stage_whitelist_restriction(&env, &restriction);
         Ok(())
@@ -312,12 +354,12 @@ impl LearnToken {
         let admin = storage::get_admin(&env);
         admin.require_auth();
         let pending =
-            storage::get_pending_transfer_restriction(&env).ok_or(ContractError::NotAuthorized)?; // no pending transfer restriction
+            storage::get_pending_transfer_restriction(&env).ok_or(ContractError::NoPendingRestriction)?; // no pending transfer restriction
         let effective_at = pending
             .initiated_at
             .saturating_add(storage::TRANSFER_RESTRICTION_DELAY_SECONDS);
         if env.ledger().timestamp() < effective_at {
-            return Err(ContractError::ExpirationInPast); // delay has not elapsed
+            return Err(ContractError::RestrictionDelayNotElapsed); // delay has not elapsed
         }
         storage::set_transfer_restriction(&env, &pending.restriction);
         storage::clear_pending_transfer_restriction(&env);
@@ -330,7 +372,7 @@ impl LearnToken {
         let admin = storage::get_admin(&env);
         admin.require_auth();
         if storage::get_pending_transfer_restriction(&env).is_none() {
-            return Err(ContractError::NotAuthorized); // no pending transfer restriction
+            return Err(ContractError::NoPendingRestriction); // no pending transfer restriction
         }
         storage::clear_pending_transfer_restriction(&env);
         Ok(())
@@ -368,7 +410,7 @@ impl LearnToken {
         let admin = storage::get_admin(&env);
         admin.require_auth();
         if !storage::is_whitelisted(&env, &address) {
-            return Err(ContractError::NotAuthorized); // address not whitelisted
+            return Err(ContractError::NotWhitelisted); // address not whitelisted
         }
         storage::remove_from_whitelist(&env, &address);
         events::whitelist_updated(&env, &address, false);
@@ -682,7 +724,7 @@ impl LearnToken {
         }
 
         if expiration_ledger <= env.ledger().sequence() {
-            return Err(ContractError::ExpirationInPast);
+            return Err(ContractError::AllowanceExpired);
         }
 
         storage::set_allowance(&env, &owner, &spender, amount, expiration_ledger);
@@ -1339,7 +1381,7 @@ impl LearnToken {
         }
 
         if storage::is_paused(&env) {
-            return Err(ContractError::AlreadyInitialized); // already paused
+            return Err(ContractError::AlreadyPaused); // already paused
         }
 
         storage::set_paused(&env, true);
@@ -1355,7 +1397,7 @@ impl LearnToken {
         }
 
         if !storage::is_paused(&env) {
-            return Err(ContractError::AlreadyInitialized); // not paused
+            return Err(ContractError::NotPaused); // not paused
         }
 
         storage::set_paused(&env, false);
@@ -1644,7 +1686,7 @@ impl LearnToken {
         }
 
         if expiration_ledger <= env.ledger().sequence() {
-            return Err(ContractError::ExpirationInPast);
+            return Err(ContractError::AllowanceExpired);
         }
 
         let current = storage::get_allowance(&env, &owner, &spender);
@@ -1808,12 +1850,12 @@ impl LearnToken {
         }
 
         if expiration_ledger <= env.ledger().sequence() {
-            return Err(ContractError::ExpirationInPast);
+            return Err(ContractError::PermitExpired);
         }
 
         let current_nonce = storage::get_permit_nonce(&env, &owner);
         if nonce != current_nonce {
-            return Err(ContractError::NotAuthorized); // invalid nonce
+            return Err(ContractError::InvalidNonce); // invalid nonce
         }
 
         storage::increment_permit_nonce(&env, &owner);
@@ -2020,13 +2062,13 @@ impl LearnToken {
         admin.require_auth();
 
         if choices < 2 {
-            return Err(ContractError::NegativeAmount); // too few choices
+            return Err(ContractError::InvalidChoiceCount); // too few choices
         }
         if end_time <= start_time {
-            return Err(ContractError::ExpirationInPast); // end_time must be after start_time
+            return Err(ContractError::InvalidTimeRange); // end_time must be after start_time
         }
         if snapshot_ledger >= env.ledger().sequence() {
-            return Err(ContractError::ExpirationInPast); // snapshot_ledger must be earlier than current
+            return Err(ContractError::InvalidSnapshot); // snapshot_ledger must be earlier than current
         }
 
         let mut vote_totals = Vec::new(&env);
@@ -2069,20 +2111,20 @@ impl LearnToken {
         voter.require_auth();
 
         let mut proposal =
-            storage::get_proposal(&env, proposal_id).ok_or(ContractError::NotAuthorized)?; // proposal not found
+            storage::get_proposal(&env, proposal_id).ok_or(ContractError::ProposalNotFound)?; // proposal not found
 
         let now = env.ledger().timestamp();
         if now < proposal.start_time {
-            return Err(ContractError::ExpirationInPast); // voting has not started
+            return Err(ContractError::VotingNotStarted); // voting has not started
         }
         if now >= proposal.end_time {
-            return Err(ContractError::ExpirationInPast); // voting has ended
+            return Err(ContractError::VotingEnded); // voting has ended
         }
         if choice >= proposal.choices {
-            return Err(ContractError::NotAuthorized); // invalid choice
+            return Err(ContractError::InvalidChoice); // invalid choice
         }
         if storage::has_voted(&env, proposal_id, &voter) {
-            return Err(ContractError::AlreadyInitialized); // already voted
+            return Err(ContractError::AlreadyVoted); // already voted
         }
 
         // Use the admin-recorded snapshot at `proposal.snapshot_ledger` when present,
@@ -2092,7 +2134,7 @@ impl LearnToken {
             .unwrap_or_else(|| storage::get_balance(&env, &voter));
 
         if voting_power == 0 {
-            return Err(ContractError::NotAuthorized); // no voting power
+            return Err(ContractError::NoVotingPower); // no voting power
         }
 
         let current = proposal.vote_totals.get(choice).unwrap_or(0);
@@ -2120,15 +2162,15 @@ impl LearnToken {
         admin.require_auth();
 
         let mut proposal =
-            storage::get_proposal(&env, proposal_id).ok_or(ContractError::NotAuthorized)?; // proposal not found
+            storage::get_proposal(&env, proposal_id).ok_or(ContractError::ProposalNotFound)?; // proposal not found
 
         if proposal.executed {
-            return Err(ContractError::AlreadyInitialized); // already executed
+            return Err(ContractError::ProposalAlreadyExecuted); // already executed
         }
 
         let now = env.ledger().timestamp();
         if now < proposal.end_time {
-            return Err(ContractError::ExpirationInPast); // voting period has not ended
+            return Err(ContractError::VotingNotEnded); // voting period has not ended
         }
 
         // Tally: find the choice with the most votes.
@@ -2143,7 +2185,7 @@ impl LearnToken {
         }
 
         if winning_votes == 0 {
-            return Err(ContractError::NotAuthorized);
+            return Err(ContractError::NoVotes);
         }
 
         proposal.executed = true;
@@ -2831,7 +2873,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("expected typed error");
-        assert_eq!(err, ContractError::AlreadyInitialized);
+        assert_eq!(err, ContractError::AlreadyPaused);
     }
 
     #[test]
@@ -2846,7 +2888,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("expected typed error");
-        assert_eq!(err, ContractError::AlreadyInitialized);
+        assert_eq!(err, ContractError::NotPaused);
     }
 
     #[test]
@@ -3823,7 +3865,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("expected typed error");
-        assert_eq!(err, ContractError::NotAuthorized);
+        assert_eq!(err, ContractError::InvalidNonce);
     }
 
     // ── Vesting tests (#225) ─────────────────────────────────────────────────
@@ -5582,7 +5624,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("expected typed error");
-        assert_eq!(err, ContractError::AlreadyInitialized);
+        assert_eq!(err, ContractError::AlreadyVoted);
     }
 
     #[test]
@@ -5616,7 +5658,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("expected typed error");
-        assert_eq!(err, ContractError::NotAuthorized);
+        assert_eq!(err, ContractError::NoVotingPower);
     }
 
     #[test]
@@ -5649,7 +5691,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("expected typed error");
-        assert_eq!(err, ContractError::ExpirationInPast);
+        assert_eq!(err, ContractError::VotingEnded);
     }
 
     #[test]
@@ -5678,7 +5720,7 @@ mod tests {
             .err()
             .expect("should fail")
             .expect("expected typed error");
-        assert_eq!(err, ContractError::ExpirationInPast);
+        assert_eq!(err, ContractError::VotingNotEnded);
     }
 
     #[test]
